@@ -7,7 +7,7 @@ name = "project-council"
 version = "0.1.0"
 description = "A self-hosted team of AI roles that finds and vets weekly project pitches."
 readme = "README.md"
-requires-python = ">=3.9"
+requires-python = ">=3.12"
 license = {text = "MIT"}
 dependencies = []
 

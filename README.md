@@ -23,7 +23,7 @@ More detail: [docs/how-it-works.md](docs/how-it-works.md).
 
 ## Requirements & Platforms
 
-- **Python & AI CLI:** Python 3.9+ (standard library only, no third-party packages) and either [Claude Code](https://claude.com/claude-code) (`claude`) or Antigravity (`agy`). Project Council runs directly from a git checkout (`python3 -m engine ...`—no `pip install` needed). Both backends are first-class and run inside a locked **Box** by default.
+- **Python & AI CLI:** Python 3.12+ (standard library only, no third-party packages) and either [Claude Code](https://claude.com/claude-code) (`claude`) or Antigravity (`agy`). Project Council runs directly from a git checkout (`python3 -m engine ...`—no `pip install` needed; on macOS, if `/usr/bin/python3` is still 3.9, install an isolated Python 3.12+ via [`uv`](https://docs.astral.sh/uv/) (`uv python install 3.12`) or `brew install python` without affecting system Python). Both backends are first-class and run inside a locked **Box** by default.
 - **Default Box (recommended):** Apple-silicon macOS (macOS 26+ with Apple's free `container` tool). Start the container runtime and build the box image(s) from `sandbox/`:
   ```bash
   container system start

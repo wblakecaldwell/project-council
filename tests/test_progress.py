@@ -3,6 +3,7 @@ Offline: fake AI, no network."""
 import argparse
 import io
 import json
+import os
 import shutil
 import tempfile
 import time
@@ -482,9 +483,11 @@ class ErrorsTest(unittest.TestCase):
 
         # Missing container tool uses "this machine" (not "this Mac") and skips --ping
         out3 = io.StringIO()
+        real_exists = os.path.exists
         with mock.patch.dict("os.environ", {"AGY_BOX_STATE": str(box_state)}), \
                 mock.patch("shutil.which", return_value=None), \
-                mock.patch("os.path.exists", return_value=False), \
+                mock.patch("os.path.exists",
+                           side_effect=lambda p: False if str(p) == "/usr/local/bin/container" else real_exists(p)), \
                 mock.patch("engine.llm.LLM") as llm_cls, \
                 mock.patch("sys.stdout", new=out3):
             rc = cli.cmd_check(paths, a)

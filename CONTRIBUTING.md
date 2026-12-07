@@ -19,7 +19,7 @@ Never commit `my-council/`, personal credentials, or run artifacts.
 
 ## Standards and Rules
 
-- **Python 3.9+, standard library only.** Keep `engine/` and `sources/` free of third-party Python dependencies so anyone with Python 3.9+ can run the project without a package install.
+- **Python 3.12+, standard library only.** Keep `engine/` and `sources/` free of third-party Python dependencies so anyone with Python 3.12+ can run the project without a package install.
 - **Run tests before committing:**
   ```bash
   python3 -m unittest discover tests
