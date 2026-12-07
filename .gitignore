@@ -1,0 +1,45 @@
+# Your personal council: profile, notes, ledger, runs, pitches. Never commit it.
+my-council/
+# Anything a real run writes into the example folder
+examples/*/runs/
+examples/*/pitches/
+examples/*/rescores/
+examples/*/ledger.jsonl
+examples/*/feedback.jsonl
+examples/*/NOTEBOOK.md
+examples/*/.state/
+examples/*/notes/
+__pycache__/
+*.pyc
+*.pyo
+build/
+dist/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+.DS_Store
+._*
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.db
+*.sqlite*
+
+# lockdown test output
+sandbox/agy/lockdown-results.json
+sandbox/claude/lockdown-results.json
+
+# local secrets, editor/agent configs, virtualenvs, and logs
+.env
+.env.*
+*.pem
+*.key
+.claude/settings.local.json
+.gemini/
+.venv/
+venv/
+*.log

@@ -1,0 +1,17 @@
+{
+  "toolPermission": "strict",
+  "enableTerminalSandbox": true,
+  "allowNonWorkspaceAccess": false,
+  "agentMode": "plan",
+  "permissions": {
+    "deny": [
+      "command(*)",
+      "unsandboxed(*)",
+      "read_file(*)",
+      "write_file(*)",
+      "read_url(*)",
+      "execute_url(*)",
+      "mcp(*)"
+    ]
+  }
+}

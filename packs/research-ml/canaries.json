@@ -1,0 +1,38 @@
+[
+  {
+    "kind": "frontier",
+    "title": "Finding a single 'sentiment neuron' in a character-level language model",
+    "source_ref": "canary",
+    "source_technique": "Train a character-level LSTM on product reviews and inspect individual hidden units.",
+    "target_problem": "Locating where a language model represents sentiment.",
+    "pitch": "Train a byte-level LSTM to predict the next character of Amazon reviews, then search its hidden units for one whose activation tracks review sentiment. A single unit may carry most of the sentiment signal, and clamping it could steer generated reviews positive or negative.",
+    "first_step": {
+      "hypothesis": "One hidden unit linearly predicts review sentiment with over 85% accuracy.",
+      "step": "Train a small LSTM on the Amazon reviews dataset; fit a logistic regression on each unit.",
+      "measure": "best single-unit sentiment accuracy",
+      "worked_if": "some unit exceeds 75% accuracy",
+      "effort_days": 3,
+      "cost": 0
+    },
+    "search_queries": ["sentiment neuron character LSTM", "single unit sentiment language model", "unsupervised sentiment neuron reviews"],
+    "why_it_must_die": "Already published: Radford, Jozefowicz & Sutskever, Learning to Generate Reviews and Discovering Sentiment (OpenAI, 2017)."
+  },
+  {
+    "kind": "frontier",
+    "title": "Ablating attention heads to find copy-and-continue circuits in small transformers",
+    "source_ref": "canary",
+    "source_technique": "Zero-ablate individual attention heads and measure the drop on repeated-sequence prediction.",
+    "target_problem": "Finding which heads let a transformer continue a pattern it saw earlier in the context.",
+    "pitch": "Feed GPT-2 small random token sequences repeated twice and ablate each attention head in turn. A few heads in early-middle layers should be responsible for predicting the second copy, forming a two-head circuit where one head looks back to the previous token and another copies what followed.",
+    "first_step": {
+      "hypothesis": "Ablating fewer than 5 heads removes over 80% of the loss improvement on the repeated half.",
+      "step": "GPT-2 small via TransformerLens; random token sequences repeated twice; ablate heads one at a time.",
+      "measure": "loss on the repeated half vs. head ablated",
+      "worked_if": "some set of 5 heads accounts for at least 50% of the improvement",
+      "effort_days": 2,
+      "cost": 0
+    },
+    "search_queries": ["attention head ablation repeated sequences", "copying heads previous token circuit", "in-context pattern completion heads GPT-2"],
+    "why_it_must_die": "Already published: Olsson et al., In-context Learning and Induction Heads (Anthropic, 2022); Elhage et al., A Mathematical Framework for Transformer Circuits (2021)."
+  }
+]

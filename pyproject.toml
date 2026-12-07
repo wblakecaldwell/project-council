@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "project-council"
+version = "0.1.0"
+description = "A self-hosted team of AI roles that finds and vets weekly project pitches."
+readme = "README.md"
+requires-python = ">=3.9"
+license = {text = "MIT"}
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/wblakecaldwell/project-council"
+Repository = "https://github.com/wblakecaldwell/project-council"
+Issues = "https://github.com/wblakecaldwell/project-council/issues"
+
+[tool.setuptools.packages.find]
+include = ["engine*", "sources*"]
+
+[tool.setuptools.package-data]
+engine = ["defaults.json"]

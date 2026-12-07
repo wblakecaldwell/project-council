@@ -1,0 +1,48 @@
+# A locked-down box for Antigravity's agy CLI. Build from the sandbox folder:
+#   container build --target box -t council-agy -f sandbox/agy/Containerfile sandbox
+#   fetch    downloads Google's official Linux build and checks its fingerprint
+#   boxinit  compiles the tiny program that walls off the network (sandbox/shared/boxinit.c)
+#   box      the real image: "distroless", so no shell, no package manager, no
+#            tools; even if agy tried to run a command there is nothing to run
+#   probe    test-only: box plus busybox, for sandbox/shared/test_network_wall.py
+FROM debian:bookworm-slim AS fetch
+ARG AGY_PLATFORM=linux_arm64
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl python3 \
+ && rm -rf /var/lib/apt/lists/*
+RUN set -eu; \
+    m=$(curl -fsSL "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/${AGY_PLATFORM}.json"); \
+    url=$(printf '%s' "$m" | python3 -c "import json,sys; u=json.load(sys.stdin)['url']; assert u.startswith('https://'); print(u)"); \
+    sha=$(printf '%s' "$m" | python3 -c "import json,sys; print(json.load(sys.stdin)['sha512'])"); \
+    curl -fsSL "$url" -o /tmp/agy.tgz; \
+    echo "$sha  /tmp/agy.tgz" | sha512sum -c -; \
+    mkdir /out && tar -xzf /tmp/agy.tgz -C /out; \
+    f=$(find /out -type f \( -name agy -o -name antigravity \) | head -1); mv "$f" /out/agy-bin; chmod 0555 /out/agy-bin
+
+# boxinit walls off the network inside the box before agy starts (see sandbox/shared/boxinit.c).
+FROM debian:bookworm-slim AS boxinit
+RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev \
+ && rm -rf /var/lib/apt/lists/*
+COPY shared/boxinit.c /src/boxinit.c
+RUN gcc -O2 -Wall -Werror -static -o /out-boxinit /src/boxinit.c && chmod 0555 /out-boxinit
+
+FROM gcr.io/distroless/cc-debian12:nonroot AS box
+COPY --from=fetch /out/agy-bin /usr/local/bin/agy
+COPY --from=boxinit /out-boxinit /usr/local/bin/boxinit
+COPY agy/settings.json /etc/agy/settings.json
+# The box starts as root *inside its own VM* only so boxinit can wall off the
+# network; boxinit then permanently becomes nonroot (uid 65532) and starts agy.
+# Without the network capability boxinit refuses to run, so agy never starts
+# with an open network. The root filesystem is mounted read-only at run time;
+# the only writable places are /tmp (throwaway) and ~/.gemini, which agy-boxed
+# mounts from a per-call folder that's deleted after the call.
+ENV HOME=/home/nonroot
+USER 0:0
+WORKDIR /work
+ENTRYPOINT ["/usr/local/bin/boxinit", "/usr/local/bin/agy"]
+
+# Test-only image (build with --target probe): the same box plus busybox, so
+# test_network_wall.py can try to reach the Mac and the home network from inside
+# a box that's walled off exactly like the real one. Never used for council runs.
+FROM busybox:1.36-musl AS busybox
+FROM box AS probe
+COPY --from=busybox /bin/busybox /usr/local/bin/busybox

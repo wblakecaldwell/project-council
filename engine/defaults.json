@@ -1,0 +1,44 @@
+{
+  "llm": {
+    "backend": "claude",
+    "box": true,
+    "bin": "",
+    "model_fast": "",
+    "model_deep": "",
+    "timeout_sec": 1200
+  },
+  "audience": "a curious person deciding whether to spend a weekend on this",
+  "ideas_per_run": 12,
+  "max_items_for_generator": 60,
+  "parallel_calls": 3,
+  "muse_groups": 3,
+  "revisions_per_run": 2,
+  "pitch_min_score": 6.5,
+  "dedupe_jaccard": 0.5,
+  "evidence_per_query": 4,
+  "max_evidence_per_idea": 16,
+  "notes_max_files": 10,
+  "kill_rate": 0.66,
+  "checks": ["fit", "feasibility", "fresh_for_you"],
+  "check_floor": 1,
+  "kinds": {
+    "project": "a concrete project the person could start this week"
+  },
+  "novelty_exempt_kinds": [],
+  "search": ["web"],
+  "sources": [],
+  "far_sources": [],
+  "first_step": {
+    "unit": "one evening or one weekend session",
+    "max_days": 3,
+    "max_cost": 50,
+    "currency": "USD"
+  },
+  "judge_weights": {
+    "interest_fit": 0.3,
+    "learning_value": 0.2,
+    "buildability": 0.2,
+    "upside": 0.15,
+    "fun": 0.15
+  }
+}

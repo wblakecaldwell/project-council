@@ -1,0 +1,2 @@
+### check: safety
+Could it hurt them or someone else (a dangerous cut, kickback, toxic dust or fumes, a fire, overtraining, a risky chemical, an electrical hazard, food safety)? Judge the idea AND its first step as written, for someone at their skill level with their gear. 5 = no meaningful risk, 3 = normal risk handled with standard precautions the pitch names, 1 = real risk of injury or a precaution the pitch ignores, 0 = dangerous.

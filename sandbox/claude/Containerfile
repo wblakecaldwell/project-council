@@ -1,0 +1,45 @@
+# A locked-down box for Anthropic's Claude Code CLI (the same walls as sandbox/agy).
+# Build from the sandbox folder, so the shared wall program can be included:
+#   container build --target box -t council-claude -f sandbox/claude/Containerfile sandbox
+#   fetch    downloads Anthropic's official Linux build and checks its fingerprint
+#            against Anthropic's published manifest
+#   boxinit  compiles the tiny program that walls off the network (sandbox/shared/boxinit.c)
+#   box      the real image: "distroless", so no shell, no package manager, no tools
+#   probe    test-only: box plus busybox, for sandbox/shared/test_network_wall.py
+FROM debian:bookworm-slim AS fetch
+ARG CLAUDE_PLATFORM=linux-arm64
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl python3 \
+ && rm -rf /var/lib/apt/lists/*
+RUN set -eu; \
+    base=https://downloads.claude.ai/claude-code-releases; \
+    v=$(curl -fsSL "$base/latest"); echo "$v" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+'; \
+    sha=$(curl -fsSL "$base/$v/manifest.json" | python3 -c "import json,sys; print(json.load(sys.stdin)['platforms']['${CLAUDE_PLATFORM}']['checksum'])"); \
+    curl -fsSL "$base/$v/${CLAUDE_PLATFORM}/claude" -o /claude; \
+    echo "$sha  /claude" | sha256sum -c -; chmod 0555 /claude
+
+FROM debian:bookworm-slim AS boxinit
+RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev \
+ && rm -rf /var/lib/apt/lists/*
+COPY shared/boxinit.c /src/boxinit.c
+RUN gcc -O2 -Wall -Werror -static -o /out-boxinit /src/boxinit.c && chmod 0555 /out-boxinit
+
+FROM gcr.io/distroless/cc-debian12:nonroot AS box
+COPY --from=fetch /claude /usr/local/bin/claude
+COPY --from=boxinit /out-boxinit /usr/local/bin/boxinit
+# The box starts as root *inside its own VM* only so boxinit can wall off the
+# network; boxinit then permanently becomes nonroot (uid 65532) and starts Claude
+# Code. The root filesystem is mounted read-only at run time; the only writable
+# places are /tmp and the home folder, both throwaway per call.
+ENV HOME=/home/nonroot \
+    DISABLE_AUTOUPDATER=1 \
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
+    DISABLE_TELEMETRY=1 \
+    DISABLE_ERROR_REPORTING=1
+USER 0:0
+WORKDIR /work
+ENTRYPOINT ["/usr/local/bin/boxinit", "/usr/local/bin/claude"]
+
+# Test-only image: the same box plus busybox. Never used for council runs.
+FROM busybox:1.36-musl AS busybox
+FROM box AS probe
+COPY --from=busybox /bin/busybox /usr/local/bin/busybox

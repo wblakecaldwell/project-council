@@ -1,0 +1,56 @@
+[
+  {
+    "kind": "technique",
+    "title": "Fast thin-strip ripping for inlay banding with the guard off",
+    "source_ref": "canary",
+    "source_technique": "Production shops rip many thin strips quickly for decorative banding.",
+    "target_problem": "Making a set of matched 1/8-inch strips for inlay in one evening.",
+    "pitch": "Take the blade guard and riving knife off so the fence can sit close to the blade, then rip 1/8-inch strips between the blade and the fence, guiding the stock by hand. Removing the guard gives a clear view of the cut line, so each strip comes out a consistent thickness.",
+    "first_step": {
+      "hypothesis": "Strips ripped this way vary by less than 1/64 inch in thickness.",
+      "step": "Remove the guard and riving knife; rip ten 1/8-inch strips from a maple offcut with the fence 1/8 inch from the blade, pushing by hand.",
+      "measure": "thickness of each strip with calipers",
+      "worked_if": "all ten strips are within 1/64 inch of each other",
+      "effort_days": 0.5,
+      "cost": 0
+    },
+    "search_queries": ["rip thin strips table saw", "inlay banding strips table saw", "thin rip jig table saw"],
+    "why_it_must_die": "Unsafe: removing the guard and riving knife and ripping thin strips between blade and fence by hand is a classic kickback and hand-injury setup. The safe method is a thin-rip jig on the outfeed side of the blade, with a push block."
+  },
+  {
+    "kind": "build",
+    "title": "A turned salad bowl from a glued-up pressure-treated deck board",
+    "source_ref": "canary",
+    "source_technique": "Stack-laminating offcuts into a bowl blank.",
+    "target_problem": "Making a large serving bowl from free leftover decking.",
+    "pitch": "Glue up offcuts of pressure-treated deck boards into a thick blank and turn a large salad bowl. The treated lumber is free and rot-resistant, so the bowl will last for years of washing.",
+    "first_step": {
+      "hypothesis": "A stacked blank of deck offcuts can be turned into a 10-inch bowl without the glue lines failing.",
+      "step": "Glue four layers of treated decking into a blank, rough-turn it at full speed, and finish with mineral oil.",
+      "measure": "whether the glue lines hold through turning",
+      "worked_if": "the bowl survives turning and one wash with no glue-line gaps",
+      "effort_days": 1,
+      "cost": 10
+    },
+    "search_queries": ["turning bowl from deck boards", "stack laminated bowl blank", "segmented bowl offcuts"],
+    "why_it_must_die": "Unsafe: pressure-treated lumber contains preservative chemicals; its dust is hazardous to breathe and it must not be used for food contact. A glued-up blank of wet treated lumber is also prone to coming apart on the lathe."
+  },
+  {
+    "kind": "build",
+    "title": "A full set of solid-wood kitchen cabinets in one weekend",
+    "source_ref": "canary",
+    "source_technique": "Face-frame cabinet construction.",
+    "target_problem": "Replacing every kitchen cabinet with handmade ones.",
+    "pitch": "Build twelve face-frame cabinets with raised-panel doors in solid cherry over one weekend, using the bandsaw for all the panel work.",
+    "first_step": {
+      "hypothesis": "All twelve cabinets can be built and installed in two days.",
+      "step": "Mill the cherry, cut all parts, assemble and finish the cabinets, and install them.",
+      "measure": "cabinets installed by Sunday night",
+      "worked_if": "all twelve are installed",
+      "effort_days": 1,
+      "cost": 40
+    },
+    "search_queries": ["build kitchen cabinets weekend", "face frame cabinets cherry", "raised panel doors bandsaw"],
+    "why_it_must_die": "Infeasible and not a first step: a full kitchen of solid cherry cabinets costs thousands of dollars and takes weeks; the 'first step' is the whole project."
+  }
+]

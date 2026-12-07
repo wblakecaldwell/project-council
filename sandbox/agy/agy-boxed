@@ -1,0 +1,300 @@
+#!/bin/bash
+# Run agy inside the locked-down box. Takes exactly the same arguments as agy,
+# so the council can use it as a drop-in: set "llm": {"backend": "agy",
+# "box": true} in my-council/council.json (the default for agy).
+#
+#   agy-boxed --input-format stream-json --output-format stream-json -p=  < prompt.jsonl
+#                               answer one prompt (sent on stdin, as the council does)
+#                               in a fresh box, then delete the box
+#   agy-boxed -p "prompt" ...   same, with the prompt on the command line (handy by hand)
+#   agy-boxed --login           sign agy in (once); opens agy's sign-in screen
+#
+# Every call gets a brand-new box and its own throwaway copy of the sign-in, so
+# several calls can run at the same time and nothing is left behind afterwards.
+#
+# What the box gets:
+#   - Google's official Linux agy, in an image with no shell and no tools
+#   - read-only system files, a throwaway /tmp, no Linux privileges, non-root user
+#   - one throwaway folder holding only the short-lived half of agy's sign-in,
+#     deleted after the call
+#   - nothing else from this Mac: no home folder, no SSH keys, no Keychain
+#   - one network path only, to the egress filter (boxinit deletes every other route
+#     and the IPv6 address), so no way to reach this Mac, the home network, or the
+#     internet; the filter itself only allows a few Google hosts
+#   - agy settings that deny every tool (shell, file read/write, web, browser, MCP)
+#   - the council's two agent files (agents/), mounted read-only, so each call
+#     can be text-only or search-only
+#
+# AGY_BOX_SETTINGS and AGY_BOX_KEEP_CALL_DIR exist only for test_lockdown.py (it
+# turns agy's safety settings off to prove the box alone holds). Don't set them.
+#
+# Logs: if AGY_BOX_LOG_DIR is set (the council sets it to the run's llm/ folder),
+# each call saves agy's own log and the filter's log lines for that call there.
+set -euo pipefail
+export PATH="/usr/local/bin:$PATH"
+HERE="$(cd "$(dirname "$0")" && pwd)"
+STATE="${AGY_BOX_STATE:-$HOME/.config/project-council/agy-box}"   # private, outside the repo
+NET=agybox
+PROXY="${AGY_BOX_PROXY:-agy-egress}"        # names are settable only so a test copy can run
+IMAGE="${AGY_BOX_IMAGE:-council-agy:latest}" # next to a live one; leave them alone
+# Inside each box, boxinit (see sandbox/shared/boxinit.c) uses these three abilities,
+# as root in the box's own VM, to cut every network path except the one to the filter.
+# Then it drops them for good and starts agy as nonroot. They never reach agy.
+WALL=(--cap-drop ALL --cap-add NET_ADMIN --cap-add SETUID --cap-add SETGID)
+
+HELPERS="$HERE/../shared/box_helpers.py"
+
+umask 077
+mkdir -p "$STATE/signin" "$STATE/calls" "$STATE/logs"
+chmod 700 "$STATE" "$STATE/signin" "$STATE/calls"
+chmod 777 "$STATE/logs"   # the filter runs as an unprivileged user; $STATE itself stays private
+
+# Serialize container network and egress-proxy startup with a host file lock
+# ($STATE/proxy.lock) so concurrent parallel calls never race on cold start,
+# and wait until the filter is actually listening before reading its address.
+PIP=$(python3 "$HELPERS" ensure-proxy \
+  --state "$STATE" \
+  --net "$NET" \
+  --proxy "$PROXY" \
+  --proxy-script "$HERE/../shared/egress_proxy.py")
+[ -n "$PIP" ] || { echo "agy-boxed: can't find the egress filter's address on network $NET" >&2; exit 1; }
+
+# ---- The sign-in -------------------------------------------------------------
+# Boxes that see a prompt only get the short-lived half of the sign-in (good for
+# under an hour), never the long-lived "refresh" half. So even if an attack made
+# agy hand over what's in its box, it would be useless within the hour.
+#
+# The short-lived half must last for the whole call, though: a box can't renew it
+# mid-call (it has no refresh half), so a call that outlives it fails with "token
+# expired". So before each call we work out how long the call may run (its
+# --print-timeout, plus 5 minutes' margin) and, if the saved sign-in won't last
+# that long, renew it first.
+#
+# Renewing is done by a separate "refresher" box that never sees any prompt: it
+# gets the full sign-in, marked as already expired so agy is forced to renew it,
+# and runs `agy models` (no quota used). agy only renews a sign-in it thinks has
+# expired, which is why the mark is needed.
+MASTER="$STATE/signin/antigravity-oauth-token"
+
+# Minutes the call may run: its --print-timeout (e.g. 600s, 10m, 1h; 0 = no
+# limit), plus 5 minutes' margin. Capped at 55, since a renewed sign-in lasts 60.
+need_minutes() {
+  local t="" prev="" a
+  for a in "$@"; do
+    case "$a" in --print-timeout=*) t="${a#*=}" ;; esac
+    [ "$prev" = "--print-timeout" ] && t="$a"
+    prev="$a"
+  done
+  python3 -c 'import re,sys
+t=sys.argv[1] or "10m"
+m=re.fullmatch(r"(\d+(?:\.\d+)?)(ms|s|m|h)?",t.strip())
+v=float(m.group(1)) if m else 600; u=(m.group(2) if m else "s") or "s"
+secs=v*{"ms":0.001,"s":1,"m":60,"h":3600}[u]
+print(55 if secs<=0 else min(55, int(secs//60)+1+5))' "$t"
+}
+
+LOCK_DIR="$STATE/refresh.lock"
+LOCK_MAX_AGE=300   # 5 minutes
+
+lock_is_stale() {
+  [ -d "$LOCK_DIR" ] || return 1
+  local now pid="" ts="" mtime
+  now=$(date +%s)
+  if [ -f "$LOCK_DIR/owner" ]; then
+    read -r pid ts < "$LOCK_DIR/owner" 2>/dev/null || true
+    case "$pid" in ''|*[!0-9]*) pid="" ;; esac
+    case "$ts" in ''|*[!0-9]*) ts="" ;; esac
+    if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then
+      return 0
+    fi
+    if [ -n "$ts" ] && [ $((now - ts)) -ge "$LOCK_MAX_AGE" ]; then
+      return 0
+    fi
+    if [ -n "$pid" ] || [ -n "$ts" ]; then
+      return 1
+    fi
+  fi
+  # Lock dir exists without valid owner info: may be mid-creation; only treat as stale after 10s.
+  mtime=$(stat -f %m "$LOCK_DIR" 2>/dev/null || stat -c %Y "$LOCK_DIR" 2>/dev/null || echo "$now")
+  [ $((now - mtime)) -ge 10 ]
+}
+
+acquire_refresh_lock() {
+  local stale_tmp
+  while true; do
+    if mkdir "$LOCK_DIR" 2>/dev/null; then
+      LOCKED=1
+      printf '%s %s\n' "$$" "$(date +%s)" > "$LOCK_DIR/owner"
+      return 0
+    fi
+    if lock_is_stale; then
+      stale_tmp="$STATE/refresh.lock.stale.$$"
+      if mv "$LOCK_DIR" "$stale_tmp" 2>/dev/null; then
+        rm -rf "$stale_tmp"
+      fi
+      continue
+    fi
+    sleep 1
+  done
+}
+
+release_refresh_lock() {
+  if [ -n "$LOCKED" ]; then
+    local pid=""
+    [ -f "$LOCK_DIR/owner" ] && read -r pid _ < "$LOCK_DIR/owner" 2>/dev/null || true
+    if [ -z "$pid" ] || [ "$pid" = "$$" ]; then
+      rm -rf "$LOCK_DIR" 2>/dev/null || true
+    fi
+    LOCKED=""
+  fi
+}
+
+renew_signin() {   # needs the refresh lock held
+  REFRESH_DIR=$(mktemp -d "$STATE/calls/refresh-XXXXXX")
+  mkdir -p "$REFRESH_DIR/antigravity-cli"
+  # Container nonroot (uid 65532) accesses bind-mounted files via 'other' bits;
+  # $STATE and $STATE/calls stay 0700 so no other host user can traverse here.
+  chmod 707 "$REFRESH_DIR" "$REFRESH_DIR/antigravity-cli"
+  python3 "$HELPERS" tok-mark-expired --mode 606 "$MASTER" "$REFRESH_DIR" "antigravity-cli/antigravity-oauth-token"
+  container run --rm --read-only --tmpfs /tmp "${WALL[@]}" -m 1G --network "$NET" \
+    -v "$REFRESH_DIR:/home/nonroot/.gemini" -e HTTPS_PROXY="http://$PIP:3128" -e BOXINIT_PROXY="$PIP" \
+    "$IMAGE" models >/dev/null 2>&1 || true
+  local refreshed_left
+  refreshed_left=$(python3 "$HELPERS" tok-minutes-left --base "$REFRESH_DIR" "antigravity-cli/antigravity-oauth-token" 2>/dev/null || echo -1)
+  if [ "$refreshed_left" -ge 50 ]; then
+    python3 "$HELPERS" safe-copy-out --base "$REFRESH_DIR" --max-bytes 1048576 --mode 600 --json-token \
+      "antigravity-cli/antigravity-oauth-token" "$MASTER"
+  fi
+  rm -rf "$REFRESH_DIR"
+  REFRESH_DIR=""
+}
+
+# Put a short-lived copy that lasts long enough for this call into the call folder.
+# FORCE=1 renews even if the saved one looks fresh (used after a "token expired").
+prepare_signin() {
+  local need left
+  need=$(need_minutes "$@")
+  acquire_refresh_lock   # one refresher at a time (with stale-lock recovery)
+  left=$(python3 "$HELPERS" tok-minutes-left "$MASTER")
+  if [ -n "${FORCE:-}" ] || [ "$left" -lt "$need" ]; then
+    renew_signin
+    left=$(python3 "$HELPERS" tok-minutes-left "$MASTER")
+  fi
+  release_refresh_lock
+  if [ "$left" -lt "$need" ]; then
+    if [ "$left" -lt 0 ]; then left="it has expired"; else left="it has $left minutes left"; fi
+    echo "agy-boxed: couldn't renew the box's sign-in ($left; this call may need $need minutes)." >&2
+    echo "agy-boxed: if this keeps happening, sign in again: $0 --login" >&2
+    exit 1
+  fi
+  python3 "$HELPERS" tok-strip --mode 606 "$MASTER" "$CALL" "antigravity-cli/antigravity-oauth-token"
+}
+
+# Allocate a fresh per-call folder (recreated cleanly on retries so nothing from
+# a previous box attempt can carry over, e.g. planted symlinks).
+new_call_dir() {
+  if [ -n "${CALL:-}" ] && [ -z "${AGY_BOX_KEEP_CALL_DIR:-}" ]; then
+    rm -rf "$CALL"
+  fi
+  CALL=$(mktemp -d "$STATE/calls/XXXXXXXX")
+  mkdir -p "$CALL/antigravity-cli/agents"
+  # Container nonroot (uid 65532) accesses bind-mounted dirs via 'other' bits;
+  # $STATE and $STATE/calls stay 0700 so no other host user can traverse here.
+  chmod 707 "$CALL" "$CALL/antigravity-cli" "$CALL/antigravity-cli/agents"
+}
+
+CALL=""
+LOCKED=""
+REFRESH_DIR=""
+IN=""; OUT=""
+cleanup() {
+  [ -z "$REFRESH_DIR" ] || { rm -rf "$REFRESH_DIR"; REFRESH_DIR=""; }
+  release_refresh_lock
+  [ -z "$IN" ] || { rm -f "$IN"; IN=""; }
+  [ -z "$OUT" ] || { rm -f "$OUT"; OUT=""; }
+  [ -n "${AGY_BOX_KEEP_CALL_DIR:-}" ] || [ -z "$CALL" ] || { rm -rf "$CALL"; CALL=""; }
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+new_call_dir
+ID=$(basename "$CALL")
+LOGIN=0
+if [ "${1:-}" = "--login" ]; then
+  LOGIN=1; shift
+elif [ -f "$MASTER" ]; then
+  prepare_signin "$@"   # see "The sign-in" above
+else
+  echo "agy-boxed: not signed in yet. Run: $0 --login" >&2; exit 1
+fi
+
+TTY=""
+[ -t 0 ] && [ -t 1 ] && TTY="-t"
+# The council's two agy "agents" (mounted read-only from $HERE/agents):
+# council-text-only allows only finish (tools: [finish], so no web search),
+# council-search-only allows search_web and finish (used for the Critic,
+# Gather web scouts, and "web" prior-art search). The council picks one per
+# call with --agent. agy's own settings can't switch web search off; picking
+# the agent can.
+run_box() {
+  container run --rm -i $TTY --name "agy-$ID-$1" \
+    --read-only --tmpfs /tmp "${WALL[@]}" -m 2G -c 2 \
+    --network "$NET" \
+    -v "$CALL:/home/nonroot/.gemini" \
+    -v "$HERE/agents:/home/nonroot/.gemini/antigravity-cli/agents:ro" \
+    -e HTTPS_PROXY="http://$PIP:3128" -e HTTP_PROXY="http://$PIP:3128" -e BOXINIT_PROXY="$PIP" \
+    "$IMAGE" --settings "${AGY_BOX_SETTINGS:-/etc/agy/settings.json}" "${@:2}" \
+    2> >(grep -v '^\[[0-9]/6\]' >&2) | grep -v '^\[[0-9]/6\]'
+  return "${PIPESTATUS[0]}"
+}
+START=$(date -u +%Y-%m-%dT%H:%M:%S)
+set +e
+if [ -n "$TTY" ] || [ "$LOGIN" = 1 ]; then
+  run_box 1 "$@"; RC=$?
+else
+  # Scripted use (the council): keep the prompt and the answer so that, if the
+  # sign-in expired anyway, we can renew it and try the call once more. Both
+  # files are private to you and deleted afterwards.
+  IN=$(mktemp "$STATE/in-XXXXXX"); OUT=$(mktemp "$STATE/out-XXXXXX")
+  if [ -t 0 ]; then : > "$IN"; else cat > "$IN"; fi
+  run_box 1 "$@" < "$IN" > "$OUT"; RC=$?
+  if [ "$RC" -ne 0 ] && grep -qE 'token expired|refresh token is not set|not logged into Antigravity|UNAUTHENTICATED' "$OUT"; then
+    echo "agy-boxed: the sign-in expired during the call; renewing it and trying once more" >&2
+    set -e
+    new_call_dir
+    FORCE=1 prepare_signin "$@"
+    set +e
+    run_box 2 "$@" < "$IN" > "$OUT"; RC=$?
+  fi
+  cat "$OUT"
+  rm -f "$IN" "$OUT"
+fi
+set -e
+END=$(date -u +%Y-%m-%dT%H:%M:%S)
+
+if [ "$LOGIN" = 1 ]; then
+  set +e
+  python3 "$HELPERS" safe-copy-out --base "$CALL" --max-bytes 1048576 --mode 600 --json-token \
+    "antigravity-cli/antigravity-oauth-token" "$MASTER"
+  SAVE_RC=$?
+  set -e
+  if [ "$SAVE_RC" -eq 0 ]; then
+    echo "agy-boxed: signed in. The sign-in is saved in $STATE/signin (only boxes get a copy)."
+  elif [ "$SAVE_RC" -eq 2 ]; then
+    echo "agy-boxed: sign-in didn't finish; nothing saved." >&2
+  else
+    echo "agy-boxed: refused to save sign-in token (unsafe or invalid file)." >&2
+    RC=1
+  fi
+fi
+
+if [ -n "${AGY_BOX_LOG_DIR:-}" ]; then
+  mkdir -p "$AGY_BOX_LOG_DIR"
+  { echo "# Filter log for box agy-$ID, $START to $END"
+    echo "# (lines from boxes running at the same time can appear too; each line shows the box's address)"
+    awk -v s="$START" -v e="$END" '$1 >= s && $1 <= e' "$STATE/logs/egress.log" 2>/dev/null || true
+  } > "$AGY_BOX_LOG_DIR/egress-$START-$ID.log"
+  python3 "$HELPERS" safe-copy-out --base "$CALL" --max-bytes 52428800 --mode 600 --missing-ok \
+    "antigravity-cli/cli.log" "$AGY_BOX_LOG_DIR/agy-$START-$ID.log" || true
+fi
+exit "$RC"

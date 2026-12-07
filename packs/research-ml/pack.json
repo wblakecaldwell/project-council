@@ -1,0 +1,50 @@
+{
+  "name": "research-ml",
+  "description": "Research ideas in AI/ML and nearby fields: mashups from far-off papers and sharp experiments that demystify how models work.",
+  "audience": "a curious engineer learning AI/ML who will decide whether to spend a weekend on this",
+  "ideas_per_run": 15,
+  "muse_groups": 5,
+  "revisions_per_run": 2,
+  "pitch_min_score": 6.5,
+  "kill_rate": 0.66,
+  "checks": ["novelty", "feasibility", "fit", "fresh_for_you"],
+  "kinds": {
+    "frontier": "a mashup that could be new to the world: a concrete technique, result, or tool from one of the inputs applied somewhere it hasn't been used",
+    "deep-dive": "a sharp experiment that demystifies how something actually works: reproduce a surprising result at toy scale, probe a mechanism, or find where a popular explanation breaks"
+  },
+  "novelty_exempt_kinds": ["deep-dive"],
+  "first_step": {
+    "unit": "a kill test: a cheap experiment one person can run on their own hardware with public data, an open model, or open-source code, whose result could clearly show the idea is wrong",
+    "max_days": 3,
+    "max_cost": 20,
+    "currency": "USD"
+  },
+  "judge_weights": {
+    "interest_fit": 0.25,
+    "learning_value": 0.25,
+    "novelty": 0.2,
+    "buildability": 0.15,
+    "upside": 0.15,
+    "fun": 0.0
+  },
+  "search": ["arxiv", "s2", "github", "hn"],
+  "sources": [
+    {"type": "arxiv", "name": "arXiv (ML and nearby)", "per_category": 14, "days": 7,
+     "categories": ["cs.LG", "cs.AI", "cs.CL", "cs.NE", "stat.ML", "cs.CV", "cs.MA"]},
+    {"type": "hn", "name": "Hacker News", "min_points": 150, "days": 7, "max_items": 40},
+    {"type": "hf_papers", "name": "Hugging Face daily papers", "id_prefix": "hf", "max_items": 15, "min_upvotes": 5, "days": 7},
+    {"type": "rss", "name": "Simon Willison", "id_prefix": "sw", "url": "https://simonwillison.net/atom/everything/", "max_items": 8, "days": 7},
+    {"type": "rss", "name": "Latent Space", "id_prefix": "ls", "url": "https://www.latent.space/feed", "max_items": 4, "days": 14},
+    {"type": "youtube", "name": "Yannic Kilcher (YouTube)", "id_prefix": "ytyk", "channel_id": "UCZHmQk67mSJgfCCTn7xBfew", "max_items": 3, "days": 120},
+    {"type": "youtube", "name": "Two Minute Papers (YouTube)", "id_prefix": "yttm", "channel_id": "UCbfYPyITQ-7l4upoX8nvctg", "max_items": 3, "days": 30},
+    {"type": "reddit", "name": "Reddit ML communities", "id_prefix": "rd",
+     "subreddits": ["LocalLLaMA", "MachineLearning", "learnmachinelearning", "StableDiffusion"],
+     "sort": "top", "t": "week", "per_subreddit": 4,
+     "look_for": "posts with real substance that could spark a weekend experiment: someone poking at a model's internals, a strange failure or capability of a small local model, a surprising hack, a new open model or tool, a weird application of AI to an unexpected domain, a heated debate about how something works",
+     "scout_n": 5}
+  ],
+  "far_sources": [
+    {"type": "arxiv", "name": "arXiv (far fields)", "per_category": 8, "days": 7,
+     "categories": ["cond-mat.dis-nn", "q-bio.NC", "math.OC", "stat.ME", "physics.data-an", "nlin.AO", "econ.GN", "q-bio.PE", "eess.SP", "cs.IT", "nlin.CG"]}
+  ]
+}

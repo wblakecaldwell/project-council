@@ -1,0 +1,100 @@
+#!/bin/bash
+# Run Claude Code inside a locked-down box. Takes the same arguments as `claude`,
+# so the council can use it as a drop-in: set "llm": {"backend": "claude",
+# "box": true} in my-council/council.json (the default for claude).
+#
+#   claude-boxed -p --output-format json ...  < prompt.txt
+#                         answer one prompt (sent on stdin, as the council does)
+#                         in a fresh box, then delete the box
+#   claude-boxed --save-token
+#                         save your Claude sign-in token for the box (once).
+#                         Make the token first by running `claude setup-token`
+#                         on this Mac; it uses your Claude subscription.
+#
+# What the box gets:
+#   - Anthropic's official Linux Claude Code, in an image with no shell and no tools
+#   - read-only system files, a throwaway /tmp and home folder, no Linux
+#     privileges, non-root user
+#   - the network wall from sandbox/shared/boxinit.c: one route, to the filter;
+#     no path to the Mac, the home network, or IPv6
+#   - the sign-in token, passed in through a private file that's deleted after
+#     the call (never on the command line, so it never shows in the process list)
+#   - nothing else from this Mac: no folders mounted at all
+#   - no internet except through its own egress filter (sandbox/shared/egress_proxy.py,
+#     run with an allowlist of just api.anthropic.com)
+#   - the council turns Claude Code's tools off per call (--tools ""), or leaves
+#     only WebSearch for the Critic, Gather web scouts, and "web" prior-art search
+#
+# Logs: if BOX_LOG_DIR (or AGY_BOX_LOG_DIR) is set (the council sets both to the
+# run's llm/ folder), each call saves the filter's log lines for that call there.
+set -euo pipefail
+export PATH="/usr/local/bin:$PATH"
+HERE="$(cd "$(dirname "$0")" && pwd)"
+STATE="${CLAUDE_BOX_STATE:-$HOME/.config/project-council/claude-box}"   # private, outside the repo
+NET=claudebox
+PROXY=claude-egress
+
+umask 077
+mkdir -p "$STATE/calls" "$STATE/logs"
+chmod 700 "$STATE" "$STATE/calls"
+chmod 777 "$STATE/logs"   # the filter runs as an unprivileged user; $STATE itself stays private
+
+if [ "${1:-}" = "--save-token" ]; then
+  printf "Paste the token from \`claude setup-token\` (it won't be shown), then press Return: " >&2
+  read -rs TOKEN; echo >&2
+  case "$TOKEN" in
+    sk-ant-*) ;;
+    *) echo "claude-boxed: that doesn't look like a Claude token (it should start with sk-ant-). Nothing saved." >&2; exit 1 ;;
+  esac
+  printf '%s' "$TOKEN" > "$STATE/token.new" && chmod 600 "$STATE/token.new" && mv "$STATE/token.new" "$STATE/token"
+  echo "claude-boxed: saved. Only boxes get a copy, one call at a time." >&2
+  exit 0
+fi
+[ -s "$STATE/token" ] || { echo "claude-boxed: no sign-in yet. Run \`claude setup-token\`, then: $0 --save-token" >&2; exit 1; }
+
+HELPERS="$HERE/../shared/box_helpers.py"
+# Serialize container network and egress-proxy startup with a host file lock
+# ($STATE/proxy.lock) so concurrent parallel calls never race on cold start,
+# and wait until the filter is actually listening before reading its address.
+PIP=$(python3 "$HELPERS" ensure-proxy \
+  --state "$STATE" \
+  --net "$NET" \
+  --proxy "$PROXY" \
+  --proxy-script "$HERE/../shared/egress_proxy.py" \
+  --allow "api.anthropic.com")
+[ -n "$PIP" ] || { echo "claude-boxed: can't find the egress filter's address" >&2; exit 1; }
+
+# A private, throwaway file carrying the token into this one box.
+CALL=$(mktemp -d "$STATE/calls/XXXXXXXX")
+ID=$(basename "$CALL")
+trap 'rm -rf "$CALL"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+{ printf 'CLAUDE_CODE_OAUTH_TOKEN='; cat "$STATE/token"; printf '\n'; } > "$CALL/env"
+
+START=$(date -u +%Y-%m-%dT%H:%M:%S)
+set +e
+# The wall (sandbox/shared/boxinit.c): the box starts as root inside its own VM only
+# long enough for boxinit to leave one route (to the filter) and drop IPv6, then it
+# becomes nonroot for good and starts Claude Code. Without these abilities, or the
+# filter's address, boxinit refuses to start Claude at all.
+WALL=(--cap-drop ALL --cap-add NET_ADMIN --cap-add SETUID --cap-add SETGID)
+container run --rm -i --name "claude-$ID" \
+  --read-only --tmpfs /tmp --tmpfs /home/nonroot "${WALL[@]}" -m 2G -c 2 \
+  --network "$NET" --env-file "$CALL/env" \
+  -e HTTPS_PROXY="http://$PIP:3128" -e HTTP_PROXY="http://$PIP:3128" -e BOXINIT_PROXY="$PIP" \
+  council-claude:latest --strict-mcp-config --disable-slash-commands --no-session-persistence "$@" \
+  2> >(grep -v '^\[[0-9]/6\]' >&2) | grep -v '^\[[0-9]/6\]'
+RC=${PIPESTATUS[0]}
+set -e
+END=$(date -u +%Y-%m-%dT%H:%M:%S)
+
+LOGDIR="${BOX_LOG_DIR:-${AGY_BOX_LOG_DIR:-}}"
+if [ -n "$LOGDIR" ]; then
+  mkdir -p "$LOGDIR"
+  { echo "# Filter log for box claude-$ID, $START to $END"
+    echo "# (lines from boxes running at the same time can appear too; each line shows the box's address)"
+    awk -v s="$START" -v e="$END" '$1 >= s && $1 <= e' "$STATE/logs/egress.log" 2>/dev/null || true
+  } > "$LOGDIR/egress-$START-claude-$ID.log"
+fi
+exit "$RC"

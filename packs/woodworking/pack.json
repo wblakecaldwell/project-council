@@ -1,0 +1,120 @@
+{
+  "name": "woodworking",
+  "description": "Hobby woodworking: builds, techniques, and mashups sized to your tools, shop, skill and budget, with a strict safety check.",
+  "audience": "a hobby woodworker deciding whether to spend a shop session on this",
+  "ideas_per_run": 10,
+  "muse_groups": 3,
+  "revisions_per_run": 2,
+  "pitch_min_score": 6.5,
+  "kill_rate": 0.5,
+  "checks": [
+    "fit",
+    "feasibility",
+    "skill_stretch",
+    "safety",
+    "fresh_for_you"
+  ],
+  "kinds": {
+    "build": "a piece to make: furniture, a box, a tool, a jig, a gift",
+    "technique": "a skill to practice on its own: a joint, a finish, a sharpening method, a carving cut",
+    "mashup": "an idea borrowed from a far-off field (origami, architecture, boats, generative art, another craft) brought into the shop"
+  },
+  "novelty_exempt_kinds": [],
+  "first_step": {
+    "unit": "one shop session (an evening or a Saturday morning) using scrap or cheap stock: a test joint, a mockup, a jig, a sample board, a scale model",
+    "max_days": 1,
+    "max_cost": 50,
+    "currency": "USD"
+  },
+  "judge_weights": {
+    "interest_fit": 0.3,
+    "fun": 0.2,
+    "learning_value": 0.2,
+    "buildability": 0.2,
+    "upside": 0.1
+  },
+  "search": [
+    "web",
+    "wikipedia"
+  ],
+  "sources": [
+    {
+      "type": "rss",
+      "name": "Lost Art Press",
+      "id_prefix": "lap",
+      "url": "https://blog.lostartpress.com/feed/",
+      "max_items": 8,
+      "days": 30
+    },
+    {
+      "type": "rss",
+      "name": "The Wood Whisperer",
+      "id_prefix": "tww",
+      "url": "https://thewoodwhisperer.com/feed/",
+      "max_items": 6,
+      "days": 60
+    },
+    {
+      "type": "rss",
+      "name": "Popular Woodworking",
+      "id_prefix": "pw",
+      "url": "https://www.popularwoodworking.com/feed/",
+      "max_items": 8,
+      "days": 30
+    },
+    {
+      "type": "rss",
+      "name": "Fine Woodworking",
+      "id_prefix": "fww",
+      "url": "https://www.finewoodworking.com/feed",
+      "max_items": 8,
+      "days": 30
+    },
+    {
+      "type": "reddit",
+      "name": "Reddit woodworking",
+      "id_prefix": "rd",
+      "subreddits": [
+        "woodworking",
+        "BeginnerWoodWorking",
+        "handtools",
+        "turning"
+      ],
+      "sort": "top",
+      "t": "week",
+      "per_subreddit": 3,
+      "look_for": "build posts with real detail (joinery, jigs, finishes, problems solved), clever shop tricks, and lively debates about technique",
+      "scout_n": 5
+    },
+    {
+      "type": "web_scout",
+      "name": "YouTube woodworking",
+      "id_prefix": "yt",
+      "where": "woodworking channels on YouTube",
+      "look_for": "recent videos showing an unusual joint, jig, technique, or build with enough detail to learn from",
+      "domains": [
+        "youtube.com"
+      ],
+      "n": 5
+    }
+  ],
+  "far_sources": [
+    {
+      "type": "web_scout",
+      "name": "Far field: folding and structure",
+      "id_prefix": "far",
+      "where": "articles and videos about origami engineering, kirigami, tensegrity, Japanese wood joinery (kigumi), boat building, and generative art",
+      "look_for": "a striking structure, pattern, or mechanism that could inspire a wooden piece or joint",
+      "n": 5
+    },
+    {
+      "type": "arxiv",
+      "name": "arXiv soft matter (origami and kirigami mechanics)",
+      "categories": [
+        "cond-mat.soft"
+      ],
+      "per_category": 6,
+      "days": 14
+    }
+  ]
+}
