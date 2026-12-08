@@ -4,6 +4,10 @@ A self-hosted team of AI roles that helps you find projects worth doing, for any
 
 It runs on your own machine with your own existing AI subscription (Claude Code or Antigravity) and an optional free Reddit app. No separate hosting, council accounts, or paid API keys.
 
+![Live terminal display of Hoot's parliament of six owls evaluating woodworking project ideas mid-run, showing the Critic awake, killed ideas falling off the branch, survivors flying to the Judge, and the canary check caught.](docs/demo-owls.png)
+
+*Watching a run in the terminal (`woodworking` pack). Try the animation locally without AI calls via `python3 -m engine run --fake --demo`.*
+
 ## How it works
 
 1. **Profile.** A short interview builds a plain-English profile of you: what excites you, your skill level, tools, time, budget, and what never to pitch.
