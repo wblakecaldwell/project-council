@@ -9,6 +9,8 @@ examples/*/feedback.jsonl
 examples/*/NOTEBOOK.md
 examples/*/.state/
 examples/*/notes/
+examples/*/*.bak
+examples/*/*.tmp
 __pycache__/
 *.pyc
 *.pyo

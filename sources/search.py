@@ -1,7 +1,10 @@
 """Prior-art search: real results the Critic must reason over, numbered E1..En.
 
-Only the idea's own search queries are sent out. Nothing from the person's profile or
-notes ever goes to a search engine.
+Callers are expected to pass already-scrubbed idea search_queries; in the pipeline,
+engine/pipeline.py (Run.clean_idea) filters queries from Generator, Revise, and Muse
+through engine/schemas.py (clean_queries / search_query_problem, including a 4-word
+n-gram check against profile.md and notes/). This module executes the given queries
+without re-scrubbing (see SECURITY.md for the residual 1–3 word / paraphrase channel).
 
 Providers (a pack picks which ones, in "search"):
   arxiv, s2 (Semantic Scholar), github, hn   free public APIs

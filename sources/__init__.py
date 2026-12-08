@@ -108,10 +108,20 @@ def read_notes(notes_dir, max_files=10):
     """The person's own notes folder: any .md or .txt file, newest first. Notes often hold
     pasted web text, so they get the same cleaning as fetched items."""
     d = Path(notes_dir)
-    if not d.exists():
+    if not d.exists() or not d.is_dir():
         return ""
-    files = sorted((p for p in d.iterdir() if p.is_file() and p.suffix in (".md", ".txt")
-                    and p.name.lower() != "readme.md"),
-                   key=lambda p: p.stat().st_mtime, reverse=True)[:max_files]
+    base = d.resolve()
+    candidates = []
+    for p in d.iterdir():
+        if p.is_symlink() or not p.is_file():
+            continue
+        if p.suffix not in (".md", ".txt") or p.name.lower() == "readme.md":
+            continue
+        try:
+            p.resolve().relative_to(base)
+        except ValueError:
+            continue
+        candidates.append(p)
+    files = sorted(candidates, key=lambda p: p.stat().st_mtime, reverse=True)[:max_files]
     return "\n\n".join("### %s\n%s" % (untrusted.clean(p.name, 80), untrusted.clean(p.read_text(errors="replace"), 3000))
                        for p in files)

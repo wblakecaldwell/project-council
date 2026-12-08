@@ -2,6 +2,8 @@
 
 This file tells the council who it works for. The Judge must quote it word for word to say an idea fits, so specific lines beat vague ones. (Replace this template with your own words, or ask your AI assistant to "set up my council" and it will interview you and write it.)
 
+**Privacy note:** Do not put secrets, credentials, or sensitive personal information (PII) in this file—it is sent to the Critic with live web search enabled. See [SECURITY.md](../SECURITY.md) for details.
+
 ## My goal
 (One or two sentences: "get better at X", "make things I can sell", "have fun on weekends", "get hired as Y", or "surprise me".)
 

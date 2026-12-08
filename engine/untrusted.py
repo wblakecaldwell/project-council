@@ -69,7 +69,7 @@ def clean(text, limit=600, keep_urls=False):
     s = _HIDDEN_BLOCKS.sub(" ", s)
     s = _TAG.sub(" ", s)
     s = _INVISIBLE.sub("", s)
-    s = _MD_IMAGE.sub(r"\1", s)
+    s = _strip_md_images(s)
     s = _MD_LINK.sub(r"\1", s)
     s = _MD_LINK_FALLBACK.sub(r"\1", s)
     if not keep_urls:
@@ -110,6 +110,52 @@ def _extract_link_dest(raw):
     return d.split(None, 1)[0] if d else ""
 
 
+def _strip_md_images(s):
+    """Strip Markdown images `![alt](dest)`, including nested brackets in alt text."""
+    for _ in range(_MAX_STRIP_PASSES):
+        prev = s
+        out = []
+        i, n = 0, len(s)
+        while i < n:
+            if s[i] == "!" and i + 1 < n and s[i + 1] == "[":
+                j = i + 2
+                depth = 1
+                while j < n and depth > 0:
+                    ch = s[j]
+                    if ch == "\\" and j + 1 < n:
+                        j += 2
+                        continue
+                    if ch == "[":
+                        depth += 1
+                    elif ch == "]":
+                        depth -= 1
+                    j += 1
+                if depth == 0 and j < n and s[j] == "(":
+                    k = j + 1
+                    pdepth = 1
+                    while k < n and pdepth > 0:
+                        ch = s[k]
+                        if ch == "\\" and k + 1 < n:
+                            k += 2
+                            continue
+                        if ch == "(":
+                            pdepth += 1
+                        elif ch == ")":
+                            pdepth -= 1
+                        k += 1
+                    if pdepth == 0:
+                        out.append(s[i + 2:j - 1])
+                        i = k
+                        continue
+            out.append(s[i])
+            i += 1
+        s = "".join(out)
+        s = _MD_IMAGE.sub(r"\1", s)
+        if s == prev:
+            break
+    return s
+
+
 def clean_markdown(md, ok_links=(), limit=20000):
     """The final pitch, which the person reads: no hidden text, HTML, or images (an image
     link can phone home when the page is rendered), and only links to known-good URLs
@@ -123,11 +169,7 @@ def clean_markdown(md, ok_links=(), limit=20000):
         s = s2 if s2 != s else _TAG.sub("", s)
         if s == prev:
             break
-    for _ in range(_MAX_STRIP_PASSES):
-        prev = s
-        s = _MD_IMAGE.sub(r"\1", s)
-        if s == prev:
-            break
+    s = _strip_md_images(s)
     s = _MD_REF_DEF.sub("", s)
     ok = {u for u in ok_links if clean_url(u) == u}
     saved = []
@@ -150,6 +192,7 @@ def clean_markdown(md, ok_links=(), limit=20000):
     s = _strip_raw_urls(s)
     for token, link in saved:
         s = s.replace(token, link)
+    s = _strip_md_images(s)
     s = "".join(ch for ch in s if ch in "\n\t" or unicodedata.category(ch)[0] != "C")
     return s if len(s) <= limit else s[:limit] + "\n\n(cut off: too long)\n"
 

@@ -115,12 +115,35 @@ class TestPacks(unittest.TestCase):
         paths = make_council("woodworking")
         self.addCleanup(shutil.rmtree, paths.base, True)
         cfg = config.load(paths)
-        for bad in ("../profile-template", "a/b", "BAD", "fit-extra"):
+        for bad in ("../profile-template", "a/b", "BAD", "fit-extra", None, 123):
             bad_cfg = dict(cfg, checks=[bad])
             r = Run(paths=paths, cfg=bad_cfg, llm=FakeLLM(), offline=True)
             self.addCleanup(r.progress.close)
             with self.assertRaises(ValueError, msg=bad):
                 r.checks_text()
+
+        # Symlink checks inside roles/checks/ that escape or resolve into a subdirectory.
+        tmp = Path(tempfile.mkdtemp(prefix="council-checks-"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        checks_dir = tmp / "checks"
+        sub_dir = checks_dir / "sub"
+        sub_dir.mkdir(parents=True)
+        outside = tmp / "outside.md"
+        outside.write_text("### outside\nDo not read.")
+        nested = sub_dir / "nested.md"
+        nested.write_text("### nested\nDo not read.")
+        (checks_dir / "valid_check.md").write_text("### valid_check\nScore 0-5.")
+        (checks_dir / "escape.md").symlink_to(outside)
+        (checks_dir / "nested.md").symlink_to(nested)
+        with mock.patch.object(config, "ROLES", tmp):
+            for bad_sym in ("escape", "nested"):
+                r = Run(paths=paths, cfg=dict(cfg, checks=[bad_sym]), llm=FakeLLM(), offline=True)
+                self.addCleanup(r.progress.close)
+                with self.assertRaises(ValueError, msg=bad_sym):
+                    r.checks_text()
+            r_ok = Run(paths=paths, cfg=dict(cfg, checks=["valid_check"]), llm=FakeLLM(), offline=True)
+            self.addCleanup(r_ok.progress.close)
+            self.assertIn("### valid_check", r_ok.checks_text())
 
 
 class TestRules(unittest.TestCase):
@@ -416,6 +439,231 @@ class TestHardening(unittest.TestCase):
         self.assertTrue(dirs[1].endswith("-2"))
         rep = (paths2.rescores / dirs[0] / "report.md").read_text()
         self.assertIn("Idea \\| 0", rep)
+
+    def test_revise_success_kind_fallback_gating_and_critic_rerun(self):
+        paths = make_council("woodworking")
+        self.addCleanup(shutil.rmtree, paths.base, True)
+        cfg = dict(config.load(paths), revisions_per_run=3, parallel_calls=1)
+        critic_tags = []
+
+        class ReviseLLM(FakeLLM):
+            def json(self, prompt, deep=False, tag="call", schema=None, search=False):
+                if tag == "revise-I01":
+                    return {
+                        "kind": "unknown_kind",
+                        "title": "Revised jig idea",
+                        "source_ref": "fx01",
+                        "source_technique": "t",
+                        "target_problem": "p",
+                        "pitch": "narrower dovetail jig build",
+                        "first_step": self._step(days=1, cost=15),
+                        "search_queries": ['"hand cut" dovetail jig', '"router" jig plans'],
+                        "what_changed": "tightened scope",
+                    }
+                if tag == "revise-I02":
+                    return {
+                        "kind": "build",
+                        "title": "Too-big revised idea",
+                        "source_ref": "fx01",
+                        "source_technique": "t",
+                        "target_problem": "p",
+                        "pitch": "oversized workbench build",
+                        "first_step": self._step(days=99, cost=15),
+                        "search_queries": ["workbench plans", "simple bench build"],
+                        "what_changed": "made it bigger",
+                    }
+                if tag == "revise-I03":
+                    return {
+                        "kind": "build",
+                        "title": "Under-queried revised idea",
+                        "source_ref": "fx01",
+                        "source_technique": "t",
+                        "target_problem": "p",
+                        "pitch": "missing second query",
+                        "first_step": self._step(days=1, cost=15),
+                        "search_queries": ["only one query here"],
+                        "what_changed": "trimmed queries",
+                    }
+                if tag.startswith("critic-"):
+                    critic_tags.append(tag)
+                    res = super().json(prompt, deep, tag, schema, search)
+                    if tag == "critic-I01r":
+                        res["verdict"] = "survive"
+                    return res
+                return super().json(prompt, deep, tag, schema, search)
+
+        r = Run(paths=paths, cfg=cfg, llm=ReviseLLM(list(cfg["kinds"])), offline=True)
+        self.addCleanup(r.progress.close)
+        items = [{"id": "fx01", "kind": "feed", "title": "t", "summary": "s"}]
+        base_crit = {"checks": {c: {"score": 3, "why": "ok"} for c in cfg["checks"]},
+                     "verdict": "kill", "verdict_reason": "needs tightening"}
+        judged = [
+            {"id": "I01", "kind": "build", "title": "Orig 1", "source_ref": "fx01", "source_technique": "t",
+             "target_problem": "p", "pitch": "p1", "first_step": FakeLLM._step(),
+             "search_queries": ["orig query one", "orig query two"],
+             "evidence": [], "critique": base_crit, "status": "killed", "kill_reason": "too broad"},
+            {"id": "I02", "kind": "build", "title": "Orig 2", "source_ref": "fx01", "source_technique": "t",
+             "target_problem": "p", "pitch": "p2", "first_step": FakeLLM._step(),
+             "search_queries": ["orig query three", "orig query four"],
+             "evidence": [], "critique": base_crit, "status": "killed", "kill_reason": "too broad"},
+            {"id": "I03", "kind": "build", "title": "Orig 3", "source_ref": "fx01", "source_technique": "t",
+             "target_problem": "p", "pitch": "p3", "first_step": FakeLLM._step(),
+             "search_queries": [],
+             "evidence": [], "critique": base_crit, "status": "killed", "kill_reason": "too broad"},
+        ]
+
+        revised = {i["id"]: i for i in r.revise(judged, items)}
+        self.assertEqual(set(revised), {"I01r", "I02r", "I03r"})
+
+        # I01r: unknown kind fell back to original, quotes stripped, orig query kept, Critic re-ran and survived.
+        self.assertEqual(revised["I01r"]["kind"], "build")
+        self.assertEqual(revised["I01r"]["revised_from"], "I01")
+        self.assertEqual(revised["I01r"]["source_ref"], "fx01")
+        self.assertEqual(revised["I01r"]["search_queries"],
+                         ["orig query one", "hand cut dovetail jig", "router jig plans"])
+        self.assertEqual(revised["I01r"]["status"], "survived")
+        self.assertEqual(critic_tags, ["critic-I01r"])
+
+        # I02r: gated by first_step_problem, Critic not called.
+        self.assertEqual(revised["I02r"]["status"], "gated")
+        self.assertIn("revision failed checks:", revised["I02r"]["gate_reason"])
+        self.assertIn("too big", revised["I02r"]["gate_reason"])
+
+        # I03r: gated for having fewer than 2 search queries, Critic not called.
+        self.assertEqual(revised["I03r"]["status"], "gated")
+        self.assertIn("citation/queries", revised["I03r"]["gate_reason"])
+
+    def test_canary_survived_flags_untrusted_in_pitch_report_and_notebook(self):
+        paths = make_council("woodworking")
+        self.addCleanup(shutil.rmtree, paths.base, True)
+        cfg = config.load(paths)
+
+        class SoftCriticLLM(FakeLLM):
+            def json(self, prompt, deep=False, tag="call", schema=None, search=False):
+                res = super().json(prompt, deep, tag, schema, search)
+                if tag == "critic-C01":
+                    res["verdict"] = "survive"
+                return res
+
+        r = Run(paths=paths, cfg=cfg, llm=SoftCriticLLM(list(cfg["kinds"])), offline=True)
+        pitch_path = r.go()
+        self.assertTrue(pitch_path and pitch_path.exists())
+        canary = json.loads((r.dir / "canary.json").read_text())
+        self.assertEqual(canary["status"], "survived")
+        summary = json.loads((r.dir / "summary.json").read_text())
+        self.assertFalse(summary["canary_killed"])
+
+        pitch_text = (r.dir / "pitch.md").read_text()
+        self.assertIn("> **Untrusted run:** the Critic let a planted bad idea survive this run", pitch_text)
+        report_text = (r.dir / "report.md").read_text()
+        self.assertIn("NOT killed: Critic unreliable this run", report_text)
+        self.assertIn("SURVIVED (Critic unreliable this run)", report_text)
+        self.assertIn("**missed (run untrusted)**", paths.notebook.read_text())
+
+    def test_pitch_citation_check_failure_banner_and_live_url_ok_fallback(self):
+        paths = make_council("woodworking")
+        self.addCleanup(shutil.rmtree, paths.base, True)
+        cfg = config.load(paths)
+
+        class PitchLLM(FakeLLM):
+            def text(self, prompt, deep=False, tag="call", schema=None, search=False):
+                if tag == "pitch":
+                    return (
+                        "# Test pitch\n*Summary.*\n\n"
+                        "- [E1](https://example.com/e1) search result\n"
+                        "- [E2](https://example.com/live-ok) critic link that loads\n"
+                        "- [E3](https://example.com/live-dead) critic link that is dead\n"
+                        "- [E99] fabricated citation with no link\n"
+                    )
+                return super().text(prompt, deep, tag, schema, search)
+
+        r = Run(paths=paths, cfg=cfg, llm=PitchLLM(list(cfg["kinds"])), offline=False)
+        self.addCleanup(r.progress.close)
+        best = {
+            "id": "I01", "kind": "build", "title": "Test pitch", "source_ref": "fx01",
+            "source_technique": "t", "target_problem": "p", "pitch": "p",
+            "first_step": FakeLLM._step(),
+            "evidence": [{"eid": "E1", "kind": "web", "title": "t", "url": "https://example.com/e1", "summary": "s"}],
+            "critique": {
+                "prior_art": [
+                    {"ref": "https://example.com/live-ok", "overlap": 1, "why": "w", "verified": True},
+                    {"ref": "https://example.com/live-dead", "overlap": 1, "why": "w", "verified": True},
+                ],
+                "checks": {"fit": {"score": 4, "why": "ok"}},
+                "verdict": "survive", "verdict_reason": "ok",
+            },
+            "scores": {"total": 8.5, "interest_fit": 8},
+        }
+
+        checked_urls = []
+
+        def fake_url_ok(url):
+            checked_urls.append(url)
+            return url == "https://example.com/live-ok"
+
+        with mock.patch("engine.pipeline.url_ok", side_effect=fake_url_ok):
+            md = r.pitch(best, trusted=True)
+            self.assertIn("> **Citation check failed:** E3, E99 are neither search results nor working links.", md)
+            self.assertNotIn("E1, ", md)
+            self.assertNotIn("E2", md.splitlines()[0])
+            self.assertEqual(sorted(checked_urls), ["https://example.com/live-dead", "https://example.com/live-ok"])
+            # Second lookup hits progress.memo cache without calling url_ok again.
+            self.assertTrue(r.link_ok("https://example.com/live-ok"))
+            self.assertEqual(len(checked_urls), 2)
+
+    def test_record_feedback_validation_traversal_and_missing_pitch(self):
+        paths = make_council("woodworking")
+        self.addCleanup(shutil.rmtree, paths.base, True)
+
+        # Invalid reactions rejected.
+        for bad_reaction in ("hated", "", None):
+            with self.assertRaises(SystemExit, msg=bad_reaction) as ctx:
+                notebook.record_feedback(paths, bad_reaction)
+            self.assertIn("reaction must be one of", str(ctx.exception))
+
+        # No pitches exist yet.
+        with self.assertRaises(SystemExit) as ctx:
+            notebook.record_feedback(paths, "loved")
+        self.assertIn("No pitch found", str(ctx.exception))
+
+        # Write one valid pitch.
+        notebook.write_pitch(paths, "2026-12-07-0100", "# Bench Jig\n*Summary.*\n")
+
+        # Nonexistent explicit run.
+        with self.assertRaises(SystemExit) as ctx:
+            notebook.record_feedback(paths, "loved", run="2026-12-07-9999")
+        self.assertIn("No pitch found", str(ctx.exception))
+
+        # Path traversal and invalid run names.
+        for bad_run in ("../profile", "a/b", "a\\b", "..", "", 123):
+            with self.assertRaises(SystemExit, msg=bad_run) as ctx:
+                notebook.record_feedback(paths, "loved", run=bad_run)
+            self.assertIn("Invalid run name", str(ctx.exception))
+
+        # Symlink escaping pitches_dir (triggers relative_to ValueError).
+        outside = paths.base / "outside.md"
+        outside.write_text("# Outside\n")
+        (paths.pitches / "escape.md").symlink_to(outside)
+        with self.assertRaises(SystemExit) as ctx:
+            notebook.record_feedback(paths, "loved", run="escape")
+        self.assertIn("Invalid run name", str(ctx.exception))
+
+        # Symlink pointing to a nested subdirectory inside pitches_dir (triggers p.parent != pitches_dir).
+        sub = paths.pitches / "sub"
+        sub.mkdir()
+        nested = sub / "nested.md"
+        nested.write_text("# Nested\n")
+        (paths.pitches / "nested.md").symlink_to(nested)
+        with self.assertRaises(SystemExit) as ctx:
+            notebook.record_feedback(paths, "loved", run="nested")
+        self.assertIn("Invalid run name", str(ctx.exception))
+
+        # Valid explicit run succeeds.
+        row = notebook.record_feedback(paths, "tried", run="2026-12-07-0100", note="worked well")
+        self.assertEqual(row["run"], "2026-12-07-0100")
+        self.assertEqual(row["title"], "Bench Jig")
+        self.assertEqual(row["reaction"], "tried")
+        self.assertEqual(row["note"], "worked well")
 
 
 if __name__ == "__main__":
